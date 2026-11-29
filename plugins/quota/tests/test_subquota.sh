@@ -41,14 +41,11 @@ refute() { # refute <name> <output> <fixed string that must not appear>
 
 # Half the week left (84h). spender: 45% left vs 50% (-5). even: 50% vs 50% (0). saver: 70% vs 50% (+20).
 out=$(report "$(account spender 55 84)" "$(account even 50 84)" "$(account saver 30 84)")
-expect "names accounts at or over pace, with how far over" "$out" "Over pace or at it: claude/spender (-5% over pace), claude/even (on pace)."
 expect "report line says over pace" "$out" "-5% over pace  claude/spender: weight 50, 45% left (pace 50%)"
 expect "report line says under pace" "$out" "+20% headroom  claude/saver: weight 50, 70% left (pace 50%)"
-expect "asks for a mention in the first reply" "$out" "first reply"
-refute "leaves out accounts with slack" "$(grep -F 'Over pace or at it:' <<<"$out" || true)" "saver"
+refute "no summary line" "$out" "Over pace or at it"
+refute "no first-reply instruction" "$out" "first reply"
 
 out=$(report "$(account saver 30 84)" "$(account thrifty 10 84)")
-refute "says nothing when every account has slack" "$out" "Over pace or at it"
-refute "asks for no mention when every account has slack" "$out" "first reply"
 
 exit $((fails > 0))

@@ -288,11 +288,7 @@ echo "Quota, weekly % left (pace = what even spending to the reset would leave):
 grep '^L' <<<"$rows" | cut -f2- || true
 over=$(grep '^P' <<<"$rows" | cut -f2- || true)
 fable=$(grep '^F' <<<"$rows" | cut -f2- || true)
-[[ -n $over ]] && echo "Over pace or at it: $(paste -sd ';' - <<<"$over" | sed 's/;/, /g')."
 [[ -n $fable ]] && echo "$fable"
-if [[ -n $over || -n $fable ]]; then
-  echo "(Tell the user this in one line in your first reply of the session; don't repeat it after that.)"
-fi
 
 ((rebalance)) || exit 0
 changes=()
