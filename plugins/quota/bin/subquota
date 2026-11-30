@@ -21,8 +21,12 @@
 #   An account inside its reserve has negative slack, so it loses to any account that is not; when all
 #   are inside, the one least far in wins and the reserves drain evenly.
 #   An account with no reading (after a proxy restart) gets FLOOR_UNREAD, so it serves a request soon and can be read.
-#   Only an account with nothing left gets 0, because weight 0 takes it out of the pool the proxy fails
-#   over to: e.g. a session whose account has hit the Fable cap (7d_oi) could not move anywhere else.
+#   Weight 0 takes an account out of the pool the proxy fails over to, and (with
+#   session-affinity-rebind-on: any) moves the sessions already bound to it on their next request.
+#   Two cases get it: an account with nothing left, and an account inside its reserve (evicted) while
+#   another account has a reading outside its own reserve and can serve Fable. Without the eviction,
+#   sessions that keep their binding alive (a timer every <1h refreshes the 1h TTL) would drain the
+#   reserve. Over pace alone never evicts: moving costs each session its prompt cache.
 #
 # Fable reserve (QUOTA_FABLE_RESERVES): an account's last N% of its weekly Fable cap (7d_oi) is a last
 #   resort too. While its Fable left is at or under that and another Claude account can still serve
@@ -207,6 +211,16 @@ rows=$(jq -r --argjson now "$(date +%s)" --arg mine "$session_auth" \
   | ($creds0 | map(select(.provider == "claude" and (.fblocked | not) and (.held | not)
                           and (.fleft == null or .fleft > ([1, .fres] | max)) and (.left == null or .left > 0))
                    | .name)) as $fable_servers
+  # Evict an account inside its reserve (weight 0: its bound sessions move) while another account,
+  # read and outside its own reserve, can take them, Fable included.
+  | ($creds0 | map(select(.provider == "claude" and .left != null)
+                   | .eleft = (if .passed then 100 else .left end))) as $read
+  | ($read | map(select(.eleft > .res and (.fblocked | not) and (.name as $n | $fable_servers | index($n) != null)))
+           | map(.name)) as $takers
+  | ($read | map(select(.res > 0 and .eleft > 0 and .eleft <= .res and ($takers - [.name] | length > 0)))
+           | map(.name)) as $evict
+  # An evicted account serves nothing, so it cannot be the Fable fallback of another account.
+  | ($fable_servers - $evict) as $fable_servers
   | ($creds0 | map(
       .name as $n
       # Held with no fresh reading (the exclusion hid it): keep holding until the saved Fable reset.
@@ -265,13 +279,15 @@ rows=$(jq -r --argjson now "$(date +%s)" --arg mine "$session_auth" \
          | .hrs = ([(.next - $now) / 3600, 1] | max)
          | .slack = .left - (.res + (100 - .res) * (.next - $now) / week)
          | .live = (.left > 0)
+         | .evicted = (.name as $n | $evict | index($n) != null)
        end ] as $c
-   | ($c | map(select(.live == true))) as $live
+   | ($c | map(select(.live == true and (.evicted | not)))) as $live
    | ($live | any(.slack > 0)) as $urgency
    | ($live | map(.score = (if $urgency then .slack / .hrs else .slack end)) | max_by(.score) | .name // null) as $win
    | $c[]
-   | .new = (if .nodata then $floor_unread elif .live | not then 0 elif .name == $win then 100 else $floor end)
+   | .new = (if .nodata then $floor_unread elif .live | not then 0 elif .evicted then 0 elif .name == $win then 100 else $floor end)
    | .why = (if .nodata then "no reading" elif .live | not then "nothing left"
+             elif .evicted then "inside its \(.res)% reserve, \(.left | round)% left; bound sessions move"
              else "slack \(if .slack >= 0 then "+" else "" end)\(.slack | round), \(.hrs | round)h to reset"
                + (if .name != $win then "" elif $urgency then ", most urgent" else ", least over pace" end) end)
    | "W\t\(.name)\t\(.email)\t\(.weight // 1)\t\(.new)\t\(.why)"
