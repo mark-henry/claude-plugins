@@ -149,9 +149,10 @@ rows=$(jq -r --argjson now "$(date +%s)" --arg mine "$session_auth" \
   --argjson exclf "$excl_files" --argjson holds "$holds" \
   --argjson floor "$FLOOR" --argjson floor_unread "$FLOOR_UNREAD" '
   def week: 604800;
-  def epoch: (.[0:19] + "Z" | fromdateiso8601) -
-    ((.[19:] | capture("(?<s>[+-])(?<h>\\d\\d):(?<m>\\d\\d)$")) as $z
-     | ($z.h | tonumber) * 3600 + ($z.m | tonumber) * 60 | if $z.s == "-" then -. else . end)? // 0;
+  # Offset parsed by hand ("Z" has none). try: jq 1.6 on Windows has no strptime at all.
+  def epoch: try ((.[0:19] + "Z" | fromdateiso8601) -
+    (((.[19:] | capture("(?<s>[+-])(?<h>\\d\\d):(?<m>\\d\\d)$")) as $z
+     | ($z.h | tonumber) * 3600 + ($z.m | tonumber) * 60 | if $z.s == "-" then -. else . end) // 0)) catch 0;
   def ago: (($now - .) / 60 | floor) as $m
     | if $m < 120 then "\($m)m" elif $m < 2880 then "\($m / 60 | floor)h" else "\($m / 1440 | floor)d" end;
   def num: if . == null or . == "" then null else tonumber end;
