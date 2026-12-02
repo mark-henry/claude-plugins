@@ -1,8 +1,8 @@
 # lab
 
-One skill, `lab:experiment`, and its script `prereg.py`: standard checks for a single ML experiment, so the number it produces means what it will be quoted as meaning.
+Two skills. `lab:experiment` and its script `prereg.py`: standard checks for a single ML experiment, so the number it produces means what it will be quoted as meaning. `lab:notebook`: the project's lab notebook, kept as a numbered list of claims in `lab-notebook/<YEAR-MONTH>.md`.
 
-## What it assumes
+## What `lab:experiment` assumes
 
 - **The code is in git.** `prereg.py stamp` snapshots the working tree under `refs/lab/<run id>`, and `parity` compares arms by diffing commits. Outside a git repository the stamp prints a warning and takes no snapshot, so nothing ties a number to the code that produced it.
 - **Runs have an id from a tracker** (MLflow, W&B, an Inspect log). The script never contacts the tracker; the id is a string you pass with `--run-id`, and every quoted number must carry it. With no tracker, the id falls back to the folder name and time.
