@@ -391,8 +391,8 @@ class StampV2(unittest.TestCase):
                 "--seed", "1", "--seed", "2", "--image", "sha256:feed", "--", "python", "train.py", "--model", "b")
         self.assertEqual(r.returncode, 0, r.stderr)
         status_after = [l for l in git(d, "status", "--porcelain", "-uall").splitlines()
-                        if l not in ("?? runs/treated/stamp.json", "?? runs.jsonl")]
-        self.assertEqual(status_after, status_before.splitlines())     # only the stamp itself is new
+                        if l not in ("?? runs/treated/stamp.json", "?? runs.jsonl", "?? .gitattributes")]
+        self.assertEqual(status_after, status_before.splitlines())     # only the stamp, ledger and merge rule are new
         self.assertEqual((d / ".git" / "index").read_bytes(), index_before)
         warnings = [l for l in r.stderr.splitlines() if l.strip()]
         self.assertEqual(warnings, [], r.stderr)     # uncommitted code is snapshotted under refs/lab, with no warning
@@ -2156,6 +2156,52 @@ class RunLedger(unittest.TestCase):
             p.wait()
         notes = [r for r in ledger(d) if r["kind"] == "note"]      # ledger() fails on a broken line
         self.assertEqual(sorted(int(n["finding"].split()[1]) for n in notes), list(range(8)))
+
+
+class LedgerMerge(unittest.TestCase):
+    def test_two_branches_that_each_append_a_run_merge_cleanly(self):
+        d = lab_repo()
+        r = run(d, "stamp", "runs/a", "--run-id", "base", "--", "x")
+        self.assertIn("added runs.jsonl merge=union, *.ledger.jsonl merge=union", r.stdout)
+        git(d, "add", ".gitattributes", "runs.jsonl"); git(d, "commit", "-qm", "ledger")
+        main = git(d, "rev-parse", "--abbrev-ref", "HEAD").strip()
+        git(d, "checkout", "-qb", "side")
+        run(d, "stamp", "runs/b", "--run-id", "side-run", "--", "x")
+        git(d, "commit", "-qam", "side run")
+        git(d, "checkout", "-q", main)
+        r = run(d, "stamp", "runs/c", "--run-id", "main-run", "--", "x")
+        self.assertNotIn("merge=union", r.stdout)      # said once, when the lines were added
+        git(d, "commit", "-qam", "main run")
+        git(d, "merge", "-q", "--no-edit", "side")      # check=True: a conflict fails here
+        self.assertEqual(sorted(r_["run_id"] for r_ in ledger(d)), ["base", "main-run", "side-run"])
+        out = run(d, "ls").stdout
+        self.assertTrue(all(i in out for i in ("base", "main-run", "side-run")))
+
+    def test_gitattributes_gains_only_the_missing_lines(self):
+        d = lab_repo()
+        (d / ".gitattributes").write_text("*.png binary")      # no final newline
+        run(d, "stamp", "runs/a", "--run-id", "a", "--", "x")
+        self.assertEqual((d / ".gitattributes").read_text(),
+                         "*.png binary\nruns.jsonl merge=union\n*.ledger.jsonl merge=union\n")
+        run(d, "note", "a", "a finding")
+        self.assertEqual((d / ".gitattributes").read_text().count("merge=union"), 2)
+        e = lab_repo()
+        (e / ".gitattributes").write_text("*.jsonl merge=union\n")      # already covered by the user's own pattern
+        r = run(e, "stamp", "runs/a", "--run-id", "a", "--", "x")
+        self.assertNotIn("merge=union", r.stdout)
+        self.assertEqual((e / ".gitattributes").read_text(), "*.jsonl merge=union\n")
+
+    def test_ls_reads_the_ledger_the_same_in_any_line_order(self):
+        d = lab_repo()
+        fails_then(d, "runs/a")
+        run(d, "run", "runs/a", "--run-id", "r1", "--", "echo ok > runs/a/items.jsonl")
+        run(d, "stamp", "runs/b", "--run-id", "r2", "--", "x")
+        lines = (d / "runs.jsonl").read_text().splitlines(keepends=True)
+        (d / "runs.jsonl").write_text("".join(reversed(lines)))
+        out = run(d, "ls").stdout
+        self.assertEqual(out.count("  r1  "), 1)
+        self.assertNotIn("LAUNCH FAILED", out)
+        self.assertIn("2 attempts, first failed at launch: ImportError: boom", out)
 
 
 class Backfill(unittest.TestCase):

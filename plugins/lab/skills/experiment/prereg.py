@@ -349,8 +349,11 @@ def ledger_ls(rows, query, limit):
     for r in rows:
         if r.get("kind") in ("run", "record"):
             prev = by_run.get(r.get("run_id")) if r.get("kind") == "run" and r.get("run_id") else None
-            if prev and (r.get("attempt") or 1) > 1:      # a retry after a failed launch: the same run, its newest stamp
-                prev["row"], prev["attempts"] = r, max(prev["attempts"], r["attempt"])
+            n = r.get("attempt") or 1
+            if prev and max(n, prev["attempts"]) > 1:      # a retry after a failed launch: the same run, its newest stamp
+                if n >= prev["attempts"]:      # in any line order (a union merge interleaves branches)
+                    prev["row"] = r
+                prev["attempts"] = max(prev["attempts"], n)
                 continue
             e = {"row": r, "findings": [], "attempts": r.get("attempt") or 1, "failed": []}
             entries.append(e)
@@ -1100,9 +1103,37 @@ def command_text(argv):
     return argv[0] if len(argv) == 1 else shlex.join(argv)
 
 
+UNION = ("runs.jsonl", "*.ledger.jsonl")      # append-only ledgers: git's built-in union driver keeps both sides' lines
+
+
+def ensure_union_merge(root):
+    """In a git repository, give the ledgers git's union merge driver, so two branches that each append lines merge
+    without a conflict. Adds only the missing lines to <root>/.gitattributes, leaves the rest of it as it was, and
+    respects a merge attribute the user already set elsewhere (another pattern, info/attributes)."""
+    root = Path(root)
+    top = repo_root(root)
+    if top is None or top.resolve() != root.resolve():
+        return
+    probe = {"runs.jsonl": "runs.jsonl", "*.ledger.jsonl": "prereg/x.ledger.jsonl"}
+    out = sh("git", "check-attr", "merge", "--", *probe.values(), cwd=root)
+    if out is None:
+        return
+    unset = {l.split(": ")[0] for l in out.splitlines() if l.endswith(": merge: unspecified")}
+    missing = [f"{pat} merge=union" for pat, path in probe.items() if path in unset]
+    if not missing:
+        return
+    ga = root / ".gitattributes"
+    old = ga.read_text() if ga.is_file() else ""
+    with open(ga, "a") as f:
+        f.write(("\n" if old and not old.endswith("\n") else "") + "".join(m + "\n" for m in missing))
+    print(f"added {', '.join(missing)} to {ga}: branches that each append to the ledgers now merge without a "
+          f"conflict; commit .gitattributes")
+
+
 def append_ledger(root, row):
     """Append one line to <root>/runs.jsonl in a single O_APPEND write, so concurrent writers never interleave
     within a line and nothing already written is ever rewritten."""
+    ensure_union_merge(root)
     line = (json.dumps({k: v for k, v in row.items() if v is not None}, ensure_ascii=False) + "\n").encode()
     fd = os.open(Path(root) / LEDGER, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o644)
     try:
@@ -1361,6 +1392,7 @@ def do_stamp(a):
         except ValueError:
             values = NA
         config = {"path": a.config, "sha256": full_sha(a.config), "values": values}
+    ensure_union_merge(root)      # before the snapshot, so every snapshot of this repository holds the same .gitattributes
     snap = snapshot(root, Path(a.out_dir), launch_id) if repo_root() else NA
     done = []
     for folder, arm, under in plan:
@@ -2020,6 +2052,7 @@ def cmd_ledger(a):
     cfg = st.get("config")
     row = {"utc": now(), "run_id": st["run_id"], "config_sha256": cfg["sha256"] if isinstance(cfg, dict) else NA}
     lp = ledger_path(a.path)
+    ensure_union_merge(rec_root(a.path))
     with open(lp, "a") as f:
         f.write(json.dumps(row) + "\n")
     n = sum(1 for l in lp.read_text().splitlines() if l.strip())

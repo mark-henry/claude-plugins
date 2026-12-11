@@ -7,7 +7,7 @@ description: "Standard checks for a single ML experiment (a fine-tune, an RL or 
 
 The code is in git and runs log to a tracker (MLflow, W&B, Inspect logs). The tool is `prereg.py` in this directory; it exits 1 on a refusal, naming the line. Field-by-field detail, edge cases and old formats: [reference.md](reference.md).
 
-**First, run `prereg.py ls` and read the recent findings; then `prereg.py ls <words>` for the question you are about to ask.** `runs.jsonl` at the repository root holds every stamped run, its findings and closed results; someone may have run this already.
+**First, run `prereg.py ls` and read the recent findings; then `prereg.py ls <words>` for the question you are about to ask.** `runs.jsonl` at the repository root holds every stamped run, its findings and closed results (commit it and `.gitattributes`); someone may have run this already.
 
 A run is counted or it is not. Any number said to anyone carries a run id, counted or not. A run with no stamp has no run id, so its numbers are not quoted. Give the tracker run the same id (`--run-id`).
 
@@ -37,11 +37,11 @@ python3 prereg.py note <run id> "<one-sentence finding>" [--changes "<what it ch
 2. **Scored n equals intended n; failure rates per arm, equal across arms.** On a refusal, read ten raw items per arm, failed ones included, before aggregating.
 3. **The scorer fails a broken output and passes a known-good one.**
 4. **The baseline reproduces in this harness.** A gap you cannot explain stops the comparison.
-5. **Name the independent unit; intervals resample that unit.** With fewer than about 30 units, report win, loss and tie counts and a permutation test.
+5. **Name the independent unit; intervals resample that unit.** With fewer than about 30 units, report win, loss and tie counts and a permutation test. When arms score the same units, compare them paired, per unit, not by a difference of means.
 6. **One primary metric, comparison and smallest effect, written before scoring.**
 7. **The detectable difference from pilot data is at most that effect, or the run is not counted.** When the primary is derived (a ratio or difference of cell rates), line 7 checks its components, and the record must say so. To lower it, add units of middling difficulty before runs per unit.
 8. **Count saturated items; they are not your n.**
-9. **Pick on dev, count what was tried, confirm the pick once on test with fresh seeds.**
+9. **Pick on dev, count what was tried, confirm the pick once on test with fresh seeds.** A score an arm was revised, tuned or selected against says nothing about that arm; judge it by a measure it was not optimized toward.
 10. **Inside the noise is "no detectable difference at plus or minus X".** Never "no effect". `quote` refuses a rate with no run id.
 11. **Train, dev and test share no unit; an LLM judge or baseline gets one item per call.** A baseline that reproduces the answer verbatim is a leak until audited.
 12. **Score trivial policies with the metric and any training reward on the real items; report floors beside results.** The floors include a constant answer and the majority answer scored on this exact item draw, checked before the run (a 40-item draw once let a constant guess score 62%).
