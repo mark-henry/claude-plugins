@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Clip a YouTube stream that has ENDED but is still processing (live_status=post_live, "Post-Live Manifestless mode"),
+# where `--download-sections` fails ("moov atom not found" / empty output). Fetches 5 s DASH segments by &sq=N,
+# byte-concatenates them, and cuts by the stream's own timestamps (≈ timeline position; may be off by a second or two).
+# Usage: postlive-clip <url> <start_s> <end_s> <out.mp4> [cookies.txt] [format]
+#   e.g. postlive-clip 'https://www.youtube.com/live/XXXX' 2811 3051 ~/Downloads/clips/clip.mp4 cookies.txt
+set -euo pipefail
+url=$1 s=$2 e=$3 out=$4 cookies=${5:-} fmt=${6:-137+140}
+work=$(mktemp -d "${TMPDIR:-/tmp}/postlive-clip.XXXXXX"); cd "$work"
+ck=(); [[ -n $cookies ]] && ck=(--cookies "$cookies")
+urls=$(yt-dlp --no-update "${ck[@]}" -f "$fmt" -g "$url")
+export V=$(sed -n 1p <<< "$urls") A=$(sed -n 2p <<< "$urls")
+# sq N starts near 5N s; pad one segment each side, then cut by real timestamps
+a=$(( s/5 - 2 )); (( a < 0 )) && a=0; b=$(( e/5 + 2 ))
+# URLs are too long for xargs -I substitution on macOS, so pass them via env
+seq $a $b | xargs -P 8 -I{} sh -c 'curl -sf --retry 3 "$V&sq=$0" -o v$0.mp4 && curl -sf --retry 3 "$A&sq=$0" -o a$0.mp4' {}
+# byte-cat keeps original timestamps (ffmpeg's concat demuxer garbles them)
+for n in $(seq $a $b); do cat v$n.mp4; done > v.mp4
+for n in $(seq $a $b); do cat a$n.mp4; done > a.mp4
+# input -ss is relative to the file's start_time, so subtract it
+tv=$(ffprobe -v error -show_entries format=start_time -of csv=p=0 v.mp4)
+ta=$(ffprobe -v error -show_entries format=start_time -of csv=p=0 a.mp4)
+ffmpeg -v error -y -ss "$(echo "$s - $tv" | bc -l)" -t $((e-s)) -i v.mp4 -ss "$(echo "$s - $ta" | bc -l)" -t $((e-s)) -i a.mp4 \
+  -map 0:v -map 1:a -c:v libx264 -crf 20 -preset fast -c:a aac -b:a 160k -movflags +faststart "$out"
+rm -rf "$work"
+ffprobe -v error -show_entries format=duration -of csv=p=0 "$out"

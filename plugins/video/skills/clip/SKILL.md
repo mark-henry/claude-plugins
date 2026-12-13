@@ -1,6 +1,6 @@
 ---
 name: clip
-description: "Download or clip videos with yt-dlp and ffmpeg, including past windows of still-live streams (\"40 to 30 min ago\") and WhatsApp-sized exports. Use when the user wants to download, clip, trim or share a video."
+description: "Download or clip videos with yt-dlp and ffmpeg, including past windows of still-live streams (\"40 to 30 min ago\"), just-ended streams YouTube is still processing, YouTube bot-check walls, and WhatsApp-sized exports. Use when the user wants to download, clip, trim or share a video."
 ---
 
 # yt-dlp recipes
@@ -10,6 +10,12 @@ Outputs go in `~/Downloads/clips/` unless the user says otherwise. Single-quote 
 ## Before anything else
 - **Update first** (YouTube breaks old builds): `pip install -U --pre 'yt-dlp[default]'` if pip, `brew upgrade yt-dlp` if Homebrew (`which yt-dlp` tells you).
 - **Check whether it's live:** `yt-dlp --print '%(title)s | live_status=%(live_status)s | duration=%(duration)s | release=%(release_timestamp)s' '<url>'`
+
+## "Sign in to confirm you're not a bot"
+Give yt-dlp the agent browser's YouTube login: `yt-cookies <file>` then `--cookies <file>`; delete the file afterward. `--cookies-from-browser` fails here: everyday Chrome's profile is blocked by macOS, Firefox has no profile, and the agent profile's cookies are in a format yt-dlp can't decrypt (verified 2026-12-13).
+
+## Ended stream still processing (`live_status=post_live`)
+`--download-sections` fails ("moov atom not found", empty 261-byte file). Use `postlive-clip '<url>' <start_s> <end_s> <out.mp4> [cookies.txt]`: it fetches 5 s segments by sequence number and cuts by stream timestamps, which may be a second or two off the player's timeline. Verified 2026-12-13: a 4 min and a 5 min 1080p clip, about a minute each.
 
 ## Finished video (VOD)
 `yt-dlp --download-sections '*1:02:30-1:05:00' -f 'bv*[height<=1080]+ba/b' -o '<name>.%(ext)s' '<url>'`

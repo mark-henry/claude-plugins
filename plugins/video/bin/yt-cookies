@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Export YouTube/Google cookies from the running agent browser (CDP on 127.0.0.1:9333) to a Netscape cookies.txt for `yt-dlp --cookies`.
+# Usage: yt-cookies <out.txt>   (delete the file when done: it holds a live login)
+# Why: --cookies-from-browser can't decrypt the agent profile (Chrome 158 cookie format; yt-dlp errors
+# "cannot use a string pattern on a bytes-like object"), and macOS blocks reads of everyday Chrome's profile.
+set -euo pipefail
+out=$1
+python3 -I - "$out" <<'PY'
+import json, sys, urllib.request, asyncio, os
+import websockets
+ws_url = json.load(urllib.request.urlopen("http://127.0.0.1:9333/json/version"))["webSocketDebuggerUrl"]
+async def get():
+    async with websockets.connect(ws_url, max_size=None) as ws:
+        await ws.send(json.dumps({"id": 1, "method": "Storage.getCookies"}))
+        while True:
+            m = json.loads(await ws.recv())
+            if m.get("id") == 1: return m["result"]["cookies"]
+lines = ["# Netscape HTTP Cookie File"]
+for c in asyncio.run(get()):
+    d = c["domain"]
+    if not ("youtube.com" in d or "google.com" in d): continue
+    exp = int(c["expires"]) if c.get("expires", -1) > 0 else 0
+    lines.append("\t".join([d, "TRUE" if d.startswith(".") else "FALSE", c["path"], "TRUE" if c["secure"] else "FALSE", str(exp), c["name"], c["value"]]))
+fd = os.open(sys.argv[1], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+os.write(fd, ("\n".join(lines) + "\n").encode()); os.close(fd)
+print(f"{len(lines)-1} cookies; signed in: {'LOGIN_INFO' in ''.join(lines)}")
+PY
